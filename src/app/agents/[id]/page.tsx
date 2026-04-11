@@ -1,10 +1,11 @@
 "use client";
 
-import { use } from "react";
+import { use, useState } from "react";
 import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -15,20 +16,15 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  AgentStatusBadge,
-  RunStatusBadge,
-} from "@/components/status-badge";
-import {
-  mockAgents,
-  mockRuns,
-  mockLearnings,
-  mockTriggers,
-} from "@/lib/mock-data";
+import { AgentStatusBadge, RunStatusBadge } from "@/components/status-badge";
+import { useAgent } from "@/hooks/use-agents";
+import { useRuns } from "@/hooks/use-runs";
+import { useLearnings } from "@/hooks/use-learnings";
+import { useTriggers } from "@/hooks/use-triggers";
+import { runAgent, applyLearning } from "@/lib/api";
 import {
   ArrowLeft,
   Play,
-  Pause,
   Settings,
   Activity,
   Brain,
@@ -36,8 +32,8 @@ import {
   Zap,
   Target,
   CheckCircle2,
-  XCircle,
   TrendingUp,
+  Loader2,
 } from "lucide-react";
 
 function formatRelativeTime(dateStr: string) {
@@ -67,10 +63,40 @@ export default function AgentDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
-  const agent = mockAgents.find((a) => a.id === id);
-  const runs = mockRuns.filter((r) => r.agent_id === id);
-  const learnings = mockLearnings.filter((l) => l.agent_id === id);
-  const triggers = mockTriggers.filter((t) => t.agent_id === id);
+  const { agent, loading: agentLoading } = useAgent(id);
+  const { runs, loading: runsLoading } = useRuns(id);
+  const { learnings, loading: learningsLoading, refetch: refetchLearnings } = useLearnings(id);
+  const { triggers, loading: triggersLoading } = useTriggers(id);
+  const [isRunning, setIsRunning] = useState(false);
+
+  const handleRun = async () => {
+    setIsRunning(true);
+    try {
+      await runAgent(id);
+    } catch (err) {
+      console.error("Run failed:", err);
+    } finally {
+      setIsRunning(false);
+    }
+  };
+
+  const handleApplyLearning = async (learningId: string, applied: boolean) => {
+    await applyLearning(id, learningId, applied);
+    refetchLearnings();
+  };
+
+  if (agentLoading) {
+    return (
+      <div className="space-y-6">
+        <Skeleton className="h-8 w-64" />
+        <div className="grid gap-4 md:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-20" />
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   if (!agent) {
     return (
@@ -105,8 +131,18 @@ export default function AgentDetailPage({
           <Button variant="outline" size="sm" className="gap-2">
             <Settings className="h-3.5 w-3.5" /> Configure
           </Button>
-          <Button size="sm" className="gap-2">
-            <Play className="h-3.5 w-3.5" /> Run Now
+          <Button
+            size="sm"
+            className="gap-2"
+            onClick={handleRun}
+            disabled={isRunning}
+          >
+            {isRunning ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Play className="h-3.5 w-3.5" />
+            )}
+            {isRunning ? "Running..." : "Run Now"}
           </Button>
         </div>
       </div>
@@ -153,7 +189,9 @@ export default function AgentDetailPage({
             </div>
             <div>
               <p className="text-2xl font-bold">
-                {agent.last_run_at ? formatRelativeTime(agent.last_run_at) : "—"}
+                {agent.last_run_at
+                  ? formatRelativeTime(agent.last_run_at)
+                  : "—"}
               </p>
               <p className="text-xs text-muted-foreground">Last Run</p>
             </div>
@@ -170,7 +208,7 @@ export default function AgentDetailPage({
               <p className="text-xs font-medium text-muted-foreground mb-1">
                 GOAL
               </p>
-              <p className="text-sm">{agent.goal}</p>
+              <p className="text-sm">{agent.goal || "No goal set"}</p>
             </div>
           </div>
         </CardContent>
@@ -197,66 +235,79 @@ export default function AgentDetailPage({
         <TabsContent value="runs">
           <Card>
             <CardContent className="p-0">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Output</TableHead>
-                    <TableHead className="text-right">Score</TableHead>
-                    <TableHead className="text-right">Tokens</TableHead>
-                    <TableHead className="text-right">Duration</TableHead>
-                    <TableHead>Started</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {runs.length === 0 ? (
+              {runsLoading ? (
+                <div className="p-6 space-y-3">
+                  {Array.from({ length: 3 }).map((_, i) => (
+                    <Skeleton key={i} className="h-12 w-full" />
+                  ))}
+                </div>
+              ) : (
+                <Table>
+                  <TableHeader>
                     <TableRow>
-                      <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
-                        No runs yet
-                      </TableCell>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Output</TableHead>
+                      <TableHead className="text-right">Score</TableHead>
+                      <TableHead className="text-right">Tokens</TableHead>
+                      <TableHead className="text-right">Duration</TableHead>
+                      <TableHead>Started</TableHead>
                     </TableRow>
-                  ) : (
-                    runs.map((run) => (
-                      <TableRow key={run.id}>
-                        <TableCell>
-                          <RunStatusBadge status={run.status} />
-                        </TableCell>
-                        <TableCell className="max-w-[300px]">
-                          <p className="text-xs line-clamp-2">
-                            {run.output || run.error || "In progress..."}
-                          </p>
-                        </TableCell>
-                        <TableCell className="text-right font-mono text-sm">
-                          {run.score !== null ? (
-                            <span
-                              className={
-                                run.score >= 90
-                                  ? "text-emerald-400"
-                                  : run.score >= 70
-                                  ? "text-amber-400"
-                                  : "text-red-400"
-                              }
-                            >
-                              {run.score}
-                            </span>
-                          ) : (
-                            "—"
-                          )}
-                        </TableCell>
-                        <TableCell className="text-right font-mono text-xs text-muted-foreground">
-                          {run.tokens_used?.toLocaleString() || "—"}
-                        </TableCell>
-                        <TableCell className="text-right font-mono text-xs text-muted-foreground">
-                          {formatDuration(run.duration_ms)}
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {formatRelativeTime(run.started_at)}
+                  </TableHeader>
+                  <TableBody>
+                    {runs.length === 0 ? (
+                      <TableRow>
+                        <TableCell
+                          colSpan={6}
+                          className="text-center py-8 text-muted-foreground"
+                        >
+                          No runs yet — click &quot;Run Now&quot; to execute
                         </TableCell>
                       </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
+                    ) : (
+                      runs.map((run) => (
+                        <TableRow key={run.id}>
+                          <TableCell>
+                            <RunStatusBadge status={run.status} />
+                          </TableCell>
+                          <TableCell className="max-w-[300px]">
+                            <p className="text-xs line-clamp-2">
+                              {run.output ||
+                                run.error ||
+                                "In progress..."}
+                            </p>
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-sm">
+                            {run.score !== null ? (
+                              <span
+                                className={
+                                  run.score >= 90
+                                    ? "text-emerald-400"
+                                    : run.score >= 70
+                                    ? "text-amber-400"
+                                    : "text-red-400"
+                                }
+                              >
+                                {run.score}
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-xs text-muted-foreground">
+                            {run.tokens_used?.toLocaleString() || "—"}
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-xs text-muted-foreground">
+                            {formatDuration(run.duration_ms)}
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            {formatRelativeTime(run.started_at)}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -264,10 +315,17 @@ export default function AgentDetailPage({
         {/* Learnings tab */}
         <TabsContent value="learnings">
           <div className="space-y-3">
-            {learnings.length === 0 ? (
+            {learningsLoading ? (
+              <div className="space-y-3">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <Skeleton key={i} className="h-20" />
+                ))}
+              </div>
+            ) : learnings.length === 0 ? (
               <Card>
                 <CardContent className="py-8 text-center text-muted-foreground">
-                  No learnings yet — this agent hasn&apos;t self-improved
+                  No learnings yet — run the agent to generate self-improvement
+                  insights
                 </CardContent>
               </Card>
             ) : (
@@ -291,7 +349,10 @@ export default function AgentDetailPage({
                       <div className="flex-1 space-y-1">
                         <p className="text-sm">{learning.insight}</p>
                         <div className="flex items-center gap-2">
-                          <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                          <Badge
+                            variant="outline"
+                            className="text-[10px] px-1.5 py-0"
+                          >
                             {learning.category}
                           </Badge>
                           {learning.impact_score && (
@@ -302,6 +363,19 @@ export default function AgentDetailPage({
                           <span className="text-[10px] text-muted-foreground">
                             {formatRelativeTime(learning.created_at)}
                           </span>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="ml-auto h-6 text-xs"
+                            onClick={() =>
+                              handleApplyLearning(
+                                learning.id,
+                                !learning.applied
+                              )
+                            }
+                          >
+                            {learning.applied ? "Dismiss" : "Apply"}
+                          </Button>
                         </div>
                       </div>
                     </div>
@@ -316,62 +390,72 @@ export default function AgentDetailPage({
         <TabsContent value="triggers">
           <Card>
             <CardContent className="p-0">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Name</TableHead>
-                    <TableHead>Type</TableHead>
-                    <TableHead>Schedule</TableHead>
-                    <TableHead>Active</TableHead>
-                    <TableHead>Last Fired</TableHead>
-                    <TableHead>Next Fire</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {triggers.length === 0 ? (
+              {triggersLoading ? (
+                <div className="p-6 space-y-3">
+                  {Array.from({ length: 2 }).map((_, i) => (
+                    <Skeleton key={i} className="h-12 w-full" />
+                  ))}
+                </div>
+              ) : (
+                <Table>
+                  <TableHeader>
                     <TableRow>
-                      <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
-                        No triggers configured
-                      </TableCell>
+                      <TableHead>Name</TableHead>
+                      <TableHead>Type</TableHead>
+                      <TableHead>Schedule</TableHead>
+                      <TableHead>Active</TableHead>
+                      <TableHead>Last Fired</TableHead>
                     </TableRow>
-                  ) : (
-                    triggers.map((trigger) => (
-                      <TableRow key={trigger.id}>
-                        <TableCell className="font-medium text-sm">
-                          {trigger.name}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="outline" className="text-xs font-mono">
-                            {trigger.type}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <code className="text-xs text-muted-foreground">
-                            {trigger.cron_expression || "—"}
-                          </code>
-                        </TableCell>
-                        <TableCell>
-                          <span
-                            className={`inline-flex h-2 w-2 rounded-full ${
-                              trigger.active ? "bg-emerald-500" : "bg-zinc-500"
-                            }`}
-                          />
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {trigger.last_fired_at
-                            ? formatRelativeTime(trigger.last_fired_at)
-                            : "Never"}
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {trigger.next_fire_at
-                            ? formatRelativeTime(trigger.next_fire_at)
-                            : "—"}
+                  </TableHeader>
+                  <TableBody>
+                    {triggers.length === 0 ? (
+                      <TableRow>
+                        <TableCell
+                          colSpan={5}
+                          className="text-center py-8 text-muted-foreground"
+                        >
+                          No triggers configured
                         </TableCell>
                       </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
+                    ) : (
+                      triggers.map((trigger) => (
+                        <TableRow key={trigger.id}>
+                          <TableCell className="font-medium text-sm">
+                            {trigger.name}
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              variant="outline"
+                              className="text-xs font-mono"
+                            >
+                              {trigger.type}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>
+                            <code className="text-xs text-muted-foreground">
+                              {trigger.cron_expression || "—"}
+                            </code>
+                          </TableCell>
+                          <TableCell>
+                            <span
+                              className={`inline-flex h-2 w-2 rounded-full ${
+                                trigger.active
+                                  ? "bg-emerald-500"
+                                  : "bg-zinc-500"
+                              }`}
+                            />
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            {trigger.last_fired_at
+                              ? formatRelativeTime(trigger.last_fired_at)
+                              : "Never"}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -421,7 +505,7 @@ export default function AgentDetailPage({
                   System Prompt
                 </p>
                 <pre className="rounded-lg bg-muted p-4 text-xs font-mono whitespace-pre-wrap">
-                  {agent.prompt}
+                  {agent.prompt || "No prompt configured"}
                 </pre>
               </div>
             </CardContent>

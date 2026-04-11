@@ -4,8 +4,10 @@ import { useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { LogLevelBadge } from "@/components/status-badge";
-import { mockLogs, mockAgents } from "@/lib/mock-data";
+import { useAgents } from "@/hooks/use-agents";
+import { useLogs } from "@/hooks/use-logs";
 import { Search, RefreshCw } from "lucide-react";
 import type { LogLevel } from "@/types/database";
 
@@ -29,10 +31,12 @@ const levelFilters: { label: string; value: LogLevel | "all" }[] = [
 ];
 
 export default function LogsPage() {
+  const { agents } = useAgents();
+  const { logs, loading, refetch } = useLogs(undefined, 200);
   const [search, setSearch] = useState("");
   const [levelFilter, setLevelFilter] = useState<LogLevel | "all">("all");
 
-  const filtered = mockLogs.filter((log) => {
+  const filtered = logs.filter((log) => {
     const matchesSearch = log.message
       .toLowerCase()
       .includes(search.toLowerCase());
@@ -49,7 +53,7 @@ export default function LogsPage() {
             Live log stream across all agents
           </p>
         </div>
-        <Button variant="outline" size="sm" className="gap-2">
+        <Button variant="outline" size="sm" className="gap-2" onClick={refetch}>
           <RefreshCw className="h-3.5 w-3.5" />
           Refresh
         </Button>
@@ -84,26 +88,40 @@ export default function LogsPage() {
       {/* Log stream */}
       <Card>
         <CardContent className="p-0">
-          <div className="divide-y divide-border font-mono text-xs">
-            {filtered.map((log) => {
-              const agent = mockAgents.find((a) => a.id === log.agent_id);
-              return (
-                <div
-                  key={log.id}
-                  className="flex items-start gap-3 px-4 py-2.5 hover:bg-muted/50 transition-colors"
-                >
-                  <span className="shrink-0 text-muted-foreground w-[140px]">
-                    {formatTimestamp(log.created_at)}
-                  </span>
-                  <LogLevelBadge level={log.level} />
-                  <span className="shrink-0 w-[120px] text-muted-foreground truncate">
-                    {agent?.name || "System"}
-                  </span>
-                  <span className="flex-1">{log.message}</span>
-                </div>
-              );
-            })}
-          </div>
+          {loading ? (
+            <div className="p-4 space-y-2">
+              {Array.from({ length: 10 }).map((_, i) => (
+                <Skeleton key={i} className="h-8 w-full" />
+              ))}
+            </div>
+          ) : filtered.length === 0 ? (
+            <div className="py-16 text-center text-muted-foreground text-sm">
+              {logs.length === 0
+                ? "No logs yet — logs appear when agents run"
+                : "No logs match your filters"}
+            </div>
+          ) : (
+            <div className="divide-y divide-border font-mono text-xs">
+              {filtered.map((log) => {
+                const agent = agents.find((a) => a.id === log.agent_id);
+                return (
+                  <div
+                    key={log.id}
+                    className="flex items-start gap-3 px-4 py-2.5 hover:bg-muted/50 transition-colors"
+                  >
+                    <span className="shrink-0 text-muted-foreground w-[140px]">
+                      {formatTimestamp(log.created_at)}
+                    </span>
+                    <LogLevelBadge level={log.level} />
+                    <span className="shrink-0 w-[120px] text-muted-foreground truncate">
+                      {agent?.name || "System"}
+                    </span>
+                    <span className="flex-1">{log.message}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>
